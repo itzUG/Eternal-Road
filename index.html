@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>MIRANA — ETERNAL ROAD</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body>
+
+<!-- ════════════════════════════════════════
+     GAME WRAP
+════════════════════════════════════════ -->
+<div id="game-wrap">
+
+  <!-- Main road canvas -->
+  <canvas id="road-canvas" aria-hidden="true"></canvas>
+
+  <!-- Rain overlay canvas -->
+  <canvas id="rain-canvas" aria-hidden="true"></canvas>
+
+  <!-- Scanline CRT effect -->
+  <div id="scanlines" aria-hidden="true"></div>
+
+  <!-- Lightning / world flash -->
+  <div id="world-flash" aria-hidden="true"></div>
+
+  <!-- ── HUD ── -->
+  <div id="hud" role="status" aria-label="Game HUD">
+
+    <!-- TOP BAR -->
+    <div>
+      <div id="hud-top">
+
+        <!-- Speed -->
+        <div class="hud-panel" id="hud-speed" aria-label="Speed">
+          <div id="speed-val">280</div>
+          <div id="speed-unit">KM/H</div>
+        </div>
+
+        <!-- World info -->
+        <div class="hud-panel" id="hud-world">
+          <div id="world-name">NEON CITY</div>
+          <div id="world-phase">Phase I — Urban Sprawl</div>
+        </div>
+
+        <!-- Score -->
+        <div class="hud-panel" id="hud-score" aria-label="Score">
+          <div id="score-val">0</div>
+          <div id="score-label">SCORE</div>
+        </div>
+
+      </div>
+
+      <!-- Fuel + Shield bars -->
+      <div class="hud-panel" id="hud-bars" style="margin-top:6px;">
+        <div class="bar-row">
+          <span class="bar-label">FUEL</span>
+          <div class="bar-track"><div class="bar-fill" id="fuel-fill"></div></div>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">SHLD</span>
+          <div class="bar-track"><div class="bar-fill" id="shield-fill"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM: Controls + Toy + Actions -->
+    <div id="hud-bottom">
+
+      <!-- TOY STATUS -->
+      <div id="toy-status" class="hud-panel" aria-label="Toy connection status">
+        <div id="toy-dot"></div>
+        <div id="toy-battery"></div>
+        <div id="toy-signal"></div>
+      </div>
+
+      <!-- D-PAD -->
+      <div id="controls" role="group" aria-label="Drive controls">
+        <div class="control-row">
+          <button class="ctrl-btn center-btn" style="visibility:hidden" aria-hidden="true"></button>
+          <button class="ctrl-btn" id="btn-up"    aria-label="Forward">▲</button>
+          <button class="ctrl-btn center-btn" style="visibility:hidden" aria-hidden="true"></button>
+        </div>
+        <div class="control-row">
+          <button class="ctrl-btn" id="btn-left"  aria-label="Left">◀</button>
+          <button class="ctrl-btn center-btn"      aria-label="Stop">⬛</button>
+          <button class="ctrl-btn" id="btn-right" aria-label="Right">▶</button>
+        </div>
+        <div class="control-row">
+          <button class="ctrl-btn center-btn" style="visibility:hidden" aria-hidden="true"></button>
+          <button class="ctrl-btn" id="btn-down"  aria-label="Brake">▼</button>
+          <button class="ctrl-btn center-btn" style="visibility:hidden" aria-hidden="true"></button>
+        </div>
+      </div>
+
+      <!-- ACTION BUTTONS -->
+      <div id="action-btns" role="group" aria-label="Action buttons">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <!-- Exit -->
+          <button id="exit-btn" aria-label="Exit game">EXIT</button>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="action-btn b-btn" id="btn-brake" aria-label="Boost">
+            <span class="btn-icon">⚡</span>
+            <span class="btn-label">BOOST</span>
+          </button>
+          <button class="action-btn a-btn" id="btn-boost" aria-label="Boost">
+            <span class="btn-icon">🔥</span>
+            <span class="btn-label">NITRO</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+
+  </div><!-- /hud -->
+
+  <!-- ── MINIMAP ── -->
+  <div id="minimap-wrap" aria-label="Minimap">
+    <div id="minimap">
+      <canvas id="minimap" width="80" height="80" aria-hidden="true"></canvas>
+    </div>
+    <div id="minimap-label">MAP</div>
+  </div>
+
+  <!-- ── WEATHER DISPLAY (top-right) ── -->
+  <div id="hud-weather" class="hud-panel" aria-label="Weather">
+    <div id="weather-icon">✦</div>
+    <div id="weather-label">CLEAR</div>
+  </div>
+
+  <!-- ── PAUSE BUTTON ── -->
+  <button id="pause-btn" aria-label="Pause game">⏸</button>
+
+  <!-- ── NOTIFICATIONS ── -->
+  <div id="notif-area" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- ════════════════════════════════════════
+       WORLD TRANSITION SCREEN
+  ════════════════════════════════════════ -->
+  <div id="transition-screen" role="dialog" aria-label="World transition" aria-modal="true">
+    <div id="trans-world-num">WORLD 1 OF 5</div>
+    <div id="trans-world-name">NEON CITY</div>
+    <div id="trans-sub">The city never sleeps</div>
+    <div id="trans-bar">
+      <div id="trans-bar-fill"></div>
+    </div>
+    <div id="trans-tap">— TAP TO CONTINUE —</div>
+  </div>
+
+  <!-- ════════════════════════════════════════
+       START / TITLE SCREEN
+  ════════════════════════════════════════ -->
+  <div id="start-screen" role="main" aria-label="Game start screen">
+
+    <div class="logo-ring" aria-hidden="true">
+      <div class="logo-inner">🛸</div>
+    </div>
+
+    <div id="start-title">ETERNAL<br>ROAD</div>
+    <div id="start-sub">AN ENDLESS WORLD JOURNEY</div>
+
+    <div class="worlds-preview" aria-label="5 worlds to explore">
+      <!-- Populated by UI.buildWorldPips() -->
+    </div>
+
+    <button id="start-btn" aria-label="Start game">START ENGINE</button>
+
+    <div style="font-family:'Share Tech Mono',monospace;font-size:9px;letter-spacing:3px;color:rgba(255,255,255,0.2);text-align:center;margin-top:8px;">
+      CONNECT YOUR TOY TO DRIVE IN REALITY
+    </div>
+
+  </div>
+
+</div><!-- /game-wrap -->
+
+<!-- ════════════════════════════════════════
+     SCRIPTS — order matters
+════════════════════════════════════════ -->
+<!-- 1. World + weather definitions -->
+<script src="js/worlds.js"></script>
+
+<!-- 2. Android/iOS bridge (safe wrappers around WebNativeInterface) -->
+<script src="js/bridge.js"></script>
+
+<!-- 3. Canvas game engine -->
+<script src="js/engine.js"></script>
+
+<!-- 4. HUD / screen UI controller -->
+<script src="js/ui.js"></script>
+
+<!-- 5. Input handler (d-pad, keyboard, gamepad) -->
+<script src="js/input.js"></script>
+
+<!-- 6. Main orchestrator — wires everything together -->
+<script src="js/main.js"></script>
+
+</body>
+</html>
