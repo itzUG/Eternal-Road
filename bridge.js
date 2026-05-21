@@ -11,10 +11,33 @@
 const Bridge = (() => {
 
   /* ── detect native interface ── */
-  const getNative = () =>
-    (typeof window !== 'undefined' && window.WebNativeInterface) || null;
+  const getNative = () => {
+    if (typeof WebNativeInterface !== 'undefined') return WebNativeInterface;
+    return (typeof window !== 'undefined' && window.WebNativeInterface) || null;
+  };
 
-  const isNative = () => getNative() !== null;
+  const getIOSHandler = () =>
+    (typeof window !== 'undefined' &&
+     window.webkit &&
+     window.webkit.messageHandlers &&
+     window.webkit.messageHandlers.jsMessageHandler) || null;
+
+  const isNative = () => getNative() !== null || getIOSHandler() !== null;
+
+  function postToHost(method, payload) {
+    const hasPayload = arguments.length > 1;
+    const native = getNative();
+    if (native && typeof native[method] === 'function') {
+      return hasPayload ? native[method](payload) : native[method]();
+    }
+
+    const ios = getIOSHandler();
+    if (ios) {
+      return ios.postMessage(`${method}:${hasPayload ? payload : ""}`);
+    }
+
+    return null;
+  }
 
   /* ────────────────────────────────────────────────────────
      DRIVE COMMANDS
@@ -25,40 +48,171 @@ const Bridge = (() => {
   let _driveThrottle = null;
   const DRIVE_THROTTLE_MS = 50; // ~20fps command rate
 
-  function sendDrive(csv) {
-    if (_driveThrottle) return;
+  function sendDrive(command, force = false) {
+    if (!force && _driveThrottle) return;
+    if (_driveThrottle) clearTimeout(_driveThrottle);
     _driveThrottle = setTimeout(() => { _driveThrottle = null; }, DRIVE_THROTTLE_MS);
 
-    const native = getNative();
-    if (native && native.sendDriveCommandsToDevice) {
-      native.sendDriveCommandsToDevice(csv);
-    } else {
-      // Dev fallback: log
-      // console.debug('[Bridge] drive:', csv);
-    }
+    postToHost('sendDriveCommandsToDevice', command);
   }
 
-  /* Build drive CSV from game state */
+  /* Build legacy drive CSV from game state */
   function drive(direction, speed, brake) {
     const s = Math.max(0, Math.min(100, Math.round(speed)));
     const b = brake ? 1 : 0;
     sendDrive(`${direction},${s},${b}`);
   }
 
+  const ENGINE_MAPS = {
+    road:  { topSpeed: 0.6, topBoostSpeed: 0.6, acceleration: 0.6, braking: 1, rollingDecelartion: 1 },
+    vroom: { topSpeed: 1.0, topBoostSpeed: 1.0, acceleration: 1.0, braking: 1, rollingDecelartion: 1 },
+  };
+
+  const toyState = {
+    speed: 0,
+    command: 0,
+    readyToJerk: true,
+    jerked: false,
+    estimatedSpeed: 0,
+    serialNo: "",
+  };
+
+  function resetToyDriveModel() {
+    toyState.speed = 0;
+    toyState.command = 0;
+    toyState.readyToJerk = true;
+    toyState.jerked = false;
+    toyState.estimatedSpeed = 0;
+  }
+
+  function getCommandForSpeed(inputS, commandSpeedA) {
+    const commandSpeedB = 1.0 - commandSpeedA;
+    const imaginary = commandSpeedB * commandSpeedB + 4 * commandSpeedA * Math.abs(inputS);
+    const rootUnsigned = (Math.sqrt(imaginary) - commandSpeedB) / 2 / commandSpeedA;
+    if (inputS > 0.01 || inputS < -0.01) return (rootUnsigned * inputS) / Math.abs(inputS);
+    return 0.0;
+  }
+
+  function buildToyMotorCommand(input, engine, deltaMs) {
+    const joystickDeadGap = 0.2;
+    const commandSpeedA = 0.6;
+    const speedProjectionK = 3;
+    const turnPowerFactor = 0.1;
+    const deltaTime = Math.max(0.001, deltaMs / 1000);
+
+    let commandEstimated = getCommandForSpeed(toyState.estimatedSpeed, commandSpeedA);
+    const deltaEstimated = toyState.command - commandEstimated;
+    toyState.estimatedSpeed += speedProjectionK * deltaEstimated * deltaTime;
+    toyState.estimatedSpeed = Math.max(-1, Math.min(1, toyState.estimatedSpeed));
+    commandEstimated = getCommandForSpeed(toyState.estimatedSpeed, commandSpeedA);
+
+    let commandSetpoint = 0.0;
+    if (input.driveInput >= joystickDeadGap) {
+      commandSetpoint = getCommandForSpeed(
+        (0.75 * engine.topSpeed * (input.driveInput - joystickDeadGap)) / (1.0 - joystickDeadGap),
+        commandSpeedA
+      );
+    } else if (input.driveInput <= -joystickDeadGap) {
+      commandSetpoint = getCommandForSpeed(
+        (0.75 * engine.topSpeed * (input.driveInput + joystickDeadGap)) / (1.0 - joystickDeadGap),
+        commandSpeedA
+      );
+    }
+
+    if (input.boostInput) commandSetpoint = getCommandForSpeed(engine.topBoostSpeed, commandSpeedA);
+
+    let availableAcc = 0;
+    if (commandSetpoint > 0) {
+      availableAcc = commandEstimated < commandSetpoint - 0.2
+        ? (1.0 - commandEstimated) * Math.sqrt(engine.acceleration)
+        : commandSetpoint - commandEstimated;
+    } else if (commandSetpoint < 0) {
+      availableAcc = commandEstimated > commandSetpoint + 0.2
+        ? (-1.0 - commandEstimated) * Math.sqrt(engine.acceleration)
+        : commandSetpoint - commandEstimated;
+    } else {
+      const rollingError = -commandEstimated;
+      availableAcc = Math.abs(rollingError) > engine.rollingDecelartion
+        ? (rollingError * engine.rollingDecelartion) / Math.abs(rollingError)
+        : rollingError;
+    }
+
+    if (input.brakeInput) {
+      if (commandEstimated > 0.1) availableAcc = (-1.0 - commandEstimated) * engine.braking;
+      else if (commandEstimated < -0.1) availableAcc = (1.0 - commandEstimated) * engine.braking;
+      else availableAcc = -commandEstimated;
+    }
+
+    toyState.command = Math.max(-1, Math.min(1, commandEstimated + availableAcc));
+    toyState.speed = Math.abs(toyState.estimatedSpeed) < 0.01 ? 0 : toyState.estimatedSpeed;
+
+    if (toyState.speed === 0 && input.driveInput === 0) {
+      toyState.readyToJerk = true;
+    } else if (toyState.speed === 0 && toyState.readyToJerk) {
+      toyState.jerked = false;
+      toyState.readyToJerk = false;
+    }
+
+    const turn = Math.max(-1, Math.min(1, input.turnInput));
+    let turnWeight = (1.0 - Math.abs(toyState.command)) * turnPowerFactor;
+    turnWeight *= Math.abs(turn);
+
+    const dCD = { rear: 0, front: 0, turn: 0, headlight: input.headlightInput ? 1 : 0 };
+    if (toyState.command < 0) dCD.rear = parseInt(171.0 + (toyState.command - turnWeight) * 70.0, 10);
+    else if (toyState.command > 0) dCD.rear = parseInt(30.0 + (toyState.command + turnWeight) * 70.0, 10);
+
+    if (!toyState.jerked && dCD.rear !== 0) {
+      dCD.rear = dCD.rear < 100 ? 100 : 101;
+      toyState.jerked = true;
+    }
+
+    if (turn < -0.01) dCD.turn = parseInt(201.0 + turn * 88.0, 10);
+    else if (turn > 0.01) dCD.turn = parseInt(turn * 88.0, 10);
+
+    return {
+      commandToSend: `${dCD.rear},${dCD.front},${dCD.turn},${dCD.headlight}`,
+      showSpeed: parseInt(Math.abs(toyState.speed * 120), 10),
+    };
+  }
+
+  function buildDriveModelInput(acc, dir, rBreak, fBreak, headlight, boost) {
+    return {
+      rearBreak: !!rBreak,
+      frontBreak: !!fBreak,
+      brakeInput: !!rBreak,
+      driveInput: Math.max(-1, Math.min(1, acc / 100)),
+      turnInput: Math.max(-1, Math.min(1, dir / 100)),
+      rotationInput: 0,
+      boostInput: !!boost,
+      headlightInput: headlight !== false,
+      indicatorState: 0,
+      walkingMode: false,
+    };
+  }
+
+  function driveToy(acc, dir, rBreak, fBreak, headlight, deltaMs, engineName, boost) {
+    const engine = ENGINE_MAPS[engineName || 'road'] || ENGINE_MAPS.road;
+    const input = buildDriveModelInput(acc, dir, rBreak, fBreak, headlight, boost);
+    const obj = buildToyMotorCommand(input, engine, deltaMs || DRIVE_THROTTLE_MS);
+    sendDrive(obj.commandToSend);
+    return obj;
+  }
+
+  function stopToy() {
+    resetToyDriveModel();
+    sendDrive('0,0,0,1', true);
+  }
+
   /* ────────────────────────────────────────────────────────
      GAME LIFECYCLE
   ──────────────────────────────────────────────────────── */
   function onGameLoaded() {
-    const native = getNative();
-    if (native && native.onGameLoaded) {
-      native.onGameLoaded();
-    }
+    postToHost('onGameLoaded');
   }
 
   function onExitGame() {
-    const native = getNative();
-    if (native && native.onExitGame) {
-      native.onExitGame();
+    if (isNative()) {
+      postToHost('onExitGame');
     } else {
       window.history.back();
     }
@@ -69,10 +223,7 @@ const Bridge = (() => {
      isCompleted: "true" | "false"
   ──────────────────────────────────────────────────────── */
   function sendTaskResult(isCompleted) {
-    const native = getNative();
-    if (native && native.onTaskResult) {
-      native.onTaskResult(isCompleted ? "true" : "false");
-    }
+    postToHost('onTaskResult', isCompleted ? "true" : "false");
   }
 
   /* ────────────────────────────────────────────────────────
@@ -105,7 +256,7 @@ const Bridge = (() => {
   function getToySerialNumber() {
     const native = getNative();
     if (native && native.getToySerialNumber) return native.getToySerialNumber() || "";
-    return "";
+    return toyState.serialNo || getCookie('toy_serial_number') || "";
   }
 
   /* ────────────────────────────────────────────────────────
@@ -192,7 +343,9 @@ const Bridge = (() => {
     if (_callbacks.onIapFailure) _callbacks.onIapFailure();
   };
   window.initForData = (toySerialNumber) => {
-    console.debug('[Bridge] initForData received:', toySerialNumber);
+    toyState.serialNo = toySerialNumber || "";
+    resetToyDriveModel();
+    if (_callbacks.onConnectionUpdate) _callbacks.onConnectionUpdate(!!toySerialNumber);
   };
 
   /* ── public API ── */
@@ -200,6 +353,9 @@ const Bridge = (() => {
     isNative,
     drive,
     sendDrive,
+    driveToy,
+    stopToy,
+    resetToyDriveModel,
     buildDriveCommand,
     onGameLoaded,
     onExitGame,
