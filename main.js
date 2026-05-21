@@ -134,20 +134,19 @@
     if (driveTimer < DRIVE_INTERVAL) return;
     driveTimer = 0;
 
-    const inp   = Engine.getState().driveInput;
-    const speed = Engine.getState().speed;
-    const normalizedSpeed = Math.round((speed / 600) * 100);
+    const inp = Engine.getState().driveInput;
 
-    let action = 'stop';
-    if (inp.forward && inp.left)       action = 'left';
-    else if (inp.forward && inp.right) action = 'right';
-    else if (inp.forward)              action = 'forward';
-    else if (inp.back)                 action = 'back';
-    else if (inp.left)                 action = 'left';
-    else if (inp.right)                action = 'right';
+    let acc = 0;
+    if (inp.boost) acc = 100;
+    else if (inp.forward) acc = 85;
+    else if (inp.back) acc = -60;
 
-    const csv = Bridge.buildDriveCommand(action, normalizedSpeed, driveType);
-    Bridge.sendDrive(csv);
+    let dir = 0;
+    if (inp.left) dir -= 100;
+    if (inp.right) dir += 100;
+
+    const engineMode = inp.boost ? 'vroom' : 'road';
+    Bridge.driveToy(acc, dir, false, false, true, dt * 1000, engineMode, inp.boost);
   }
 
   /* ─────────────────────────────────────────
@@ -171,7 +170,7 @@
     if (btn) btn.textContent = _paused ? '▶' : '⏸';
     if (_paused) {
       Input.resetAll();
-      Bridge.sendDrive('stop,0,1');
+      Bridge.stopToy();
       UI.notify('PAUSED', 'warn');
     } else {
       UI.notify('RESUME', 'good');
@@ -184,7 +183,7 @@
   function exitGame() {
     Engine.stop();
     Input.resetAll();
-    Bridge.sendDrive('stop,0,1');
+    Bridge.stopToy();
     Bridge.sendTaskResult(false);
     Bridge.onExitGame();
   }
@@ -196,7 +195,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       Engine.setPaused(true);
-      Bridge.sendDrive('stop,0,1');
+      Bridge.stopToy();
     } else {
       Engine.setPaused(false);
     }
